@@ -71,7 +71,7 @@ class AgentState(BaseModel):
 	last_plan: Optional[str] = None
 	paused: bool = False
 	stopped: bool = False
-
+	total_tokens: int = 0
 	message_manager_state: MessageManagerState = Field(default_factory=MessageManagerState)
 
 	# class Config:
@@ -197,7 +197,7 @@ class AgentHistoryList(BaseModel):
 	"""List of agent history items"""
 
 	history: list[AgentHistory]
-
+	total_tokens: int = 0
 	def total_duration_seconds(self) -> float:
 		"""Get total duration of all steps in seconds"""
 		total = 0.0
@@ -244,6 +244,7 @@ class AgentHistoryList(BaseModel):
 		"""Custom serialization that properly uses AgentHistory's model_dump"""
 		return {
 			'history': [h.model_dump(**kwargs) for h in self.history],
+			'total_tokens': self.total_tokens,
 		}
 
 	@classmethod

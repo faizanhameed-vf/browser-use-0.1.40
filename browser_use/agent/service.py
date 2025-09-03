@@ -419,7 +419,7 @@ class Agent(Generic[Context]):
 					input_tokens=tokens,
 				)
 				self._make_history_item(model_output, state, result, metadata)
-
+				self.state.total_tokens += tokens
 	@time_execution_async('--handle_step_error (agent)')
 	async def _handle_step_error(self, error: Exception) -> list[ActionResult]:
 		"""Handle all types of errors that can occur during a step"""
@@ -498,9 +498,13 @@ class Agent(Generic[Context]):
 	async def get_next_action(self, input_messages: list[BaseMessage]) -> AgentOutput:
 		"""Get next action from LLM based on current state"""
 		input_messages = self._convert_input_messages(input_messages)
-
+		token_count = 0
 		if self.tool_calling_method == 'raw':
+			print("Gemini raw usage_metadata:", getattr(raw, 'usage_metadata', None))
 			output = self.llm.invoke(input_messages)
+			if hasattr(output, 'usage_metadata') and output.usage_metadata:
+				token_count = output.usage_metadata.get('total_token_count', 0)
+				self.state.total_tokens += token_count
 			# TODO: currently invoke does not return reasoning_content, we should override invoke
 			output.content = self._remove_think_tags(str(output.content))
 			try:
@@ -514,11 +518,22 @@ class Agent(Generic[Context]):
 			structured_llm = self.llm.with_structured_output(self.AgentOutput, include_raw=True)
 			response: dict[str, Any] = await structured_llm.ainvoke(input_messages)  # type: ignore
 			parsed: AgentOutput | None = response['parsed']
+
+			raw = response.get('raw')
+			print("Gemini raw usage_metadata:", getattr(raw, 'usage_metadata', None))
+			if raw and hasattr(raw, 'usage_metadata') and raw.usage_metadata:
+				token_count = raw.usage_metadata.get('total_token_count', 0)
+				self.state.total_tokens += token_count
 		else:
 			structured_llm = self.llm.with_structured_output(self.AgentOutput, include_raw=True, method=self.tool_calling_method)
 			response: dict[str, Any] = await structured_llm.ainvoke(input_messages)  # type: ignore
 			parsed: AgentOutput | None = response['parsed']
 
+			raw = response.get('raw')
+			print("Gemini raw usage_metadata:", getattr(raw, 'usage_metadata', None))
+			if raw and hasattr(raw, 'usage_metadata') and raw.usage_metadata:
+				token_count = raw.usage_metadata.get('total_token_count', 0)
+				self.state.total_tokens += token_count
 		if parsed is None:
 			raise ValueError('Could not parse response.')
 
@@ -608,7 +623,8 @@ class Agent(Generic[Context]):
 					break
 			else:
 				logger.info('❌ Failed to complete task in maximum steps')
-
+			self.state.history.total_tokens = self.state.total_tokens
+			print("DEBUG: total_tokens to return:", self.state.history.total_tokens)
 			return self.state.history
 		finally:
 			self.telemetry.capture(
@@ -636,6 +652,7 @@ class Agent(Generic[Context]):
 					output_path = self.settings.generate_gif
 
 				create_history_gif(task=self.task, history=self.state.history, output_path=output_path)
+			
 
 	# @observe(name='controller.multi_act')
 	@time_execution_async('--multi-act (agent)')
